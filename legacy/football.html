@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OBS 축구 점수판 오버레이</title>
+  <style>
+    :root {
+      --bg: #0f172a;         /* 배경 */
+      --panel: #111827cc;    /* 패널 반투명 */
+      --text: #f8fafc;       /* 기본 텍스트 */
+      --accent: #22c55e;     /* 강조색 */
+
+      --home-bg: #1d4ed8;
+      --home-text: #ffffff;
+      --away-bg: #ef4444;
+      --away-text: #ffffff;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid; grid-template-rows: 1fr auto; gap: 16px;
+    }
+
+    /* ====== SCOREBOARD ====== */
+    .stage {
+      display: grid; place-items: center; padding: 16px;
+    }
+
+    .board {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 12px;
+      width: min(1080px, 95vw);
+      border-radius: 18px;
+      background: linear-gradient(135deg, #0b1220 0%, #141b2b 100%);
+      padding: 10px 12px;
+      box-shadow: 0 8px 30px #00000055, inset 0 0 0 1px #ffffff10;
+    }
+
+    .team {
+      display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px;
+      border-radius: 14px; padding: 10px 12px; min-height: 70px;
+    }
+    .team.home { background: var(--home-bg); color: var(--home-text); }
+    .team.away { background: var(--away-bg); color: var(--away-text); }
+
+    .logo { width: 48px; height: 48px; border-radius: 10px; object-fit: contain; background: #ffffff22; display: grid; place-items: center; overflow: hidden; }
+    .logo span { font-size: 12px; opacity: .8; }
+
+    .name { font-weight: 800; font-size: 24px; letter-spacing: .2px; line-height: 1.1; }
+
+    .score {
+      display: grid; place-items: center; gap: 4px;
+      min-width: 160px; padding: 10px 14px; border-radius: 14px;
+      background: #0b1220; color: #e5e7eb;
+      box-shadow: inset 0 0 0 1px #ffffff15;
+    }
+    .score .digits { font-size: 48px; font-weight: 900; letter-spacing: 2px; }
+    .score .meta { font-size: 14px; opacity: .85; display: flex; gap: 10px; align-items: center; }
+    .half { padding: 2px 8px; border-radius: 999px; background: #16a34a; color: #052e16; font-weight: 800; }
+
+    .timer { display: inline-flex; align-items: baseline; gap: 6px; }
+    .timer .t { font-variant-numeric: tabular-nums; font-feature-settings: "tnum" 1; }
+    .timer .minsec { font-size: 22px; font-weight: 800; }
+    .timer .extra { font-size: 18px; font-weight: 700; color: #22c55e; }
+
+    /* ====== CONTROL PANEL ====== */
+    .panel {
+      background: var(--panel);
+      border-top: 1px solid #ffffff15;
+      padding: 12px 14px; display: grid; gap: 10px;
+    }
+
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .group { display: grid; gap: 6px; }
+    label { font-size: 12px; opacity: .85; }
+
+    input[type="text"], input[type="number"], select, button, .file {
+      background: #0b1220; color: #e5e7eb; border: 1px solid #ffffff20; border-radius: 10px; padding: 8px 10px;
+      height: 36px;
+    }
+    input[type="color"] {
+      height: 36px; width: 48px; border: none; background: transparent; padding: 0;
+    }
+    button { cursor: pointer; font-weight: 700; }
+    button.primary { background: #16a34a; color: #052e16; border: none; }
+    button.ghost { background: transparent; border: 1px dashed #94a3b8; color: #cbd5e1; }
+
+    .spacer { flex: 1; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #111827; padding: 2px 6px; border-radius: 6px; border: 1px solid #ffffff22; }
+
+    .hidden { display: none !important; }
+
+    @media (max-width: 720px) {
+      .name { font-size: 18px; }
+      .score .digits { font-size: 36px; }
+      .score { min-width: 120px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="board" id="board">
+      <!-- Home -->
+      <div class="team home" id="homeCard">
+        <img id="homeLogo" class="logo" alt="HOME" />
+        <div class="name" id="homeName">HOME</div>
+      </div>
+
+      <!-- Score / Timer -->
+      <div class="score">
+        <div class="digits"><span id="homeScore">0</span> : <span id="awayScore">0</span></div>
+        <div class="meta">
+          <div class="timer">
+            <span class="t minsec" id="clock">00:00</span>
+            <span class="t extra hidden" id="extra">+0</span>
+          </div>
+          <span class="half" id="half">1H</span>
+        </div>
+      </div>
+
+      <!-- Away -->
+      <div class="team away" id="awayCard">
+        <img id="awayLogo" class="logo" alt="AWAY" />
+        <div class="name" id="awayName">AWAY</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Control Panel -->
+  <div class="panel" id="panel">
+    <div class="row">
+      <div class="group">
+        <label>홈 팀명</label>
+        <input id="inHomeName" type="text" placeholder="Home" />
+      </div>
+      <div class="group">
+        <label>어웨이 팀명</label>
+        <input id="inAwayName" type="text" placeholder="Away" />
+      </div>
+      <div class="group">
+        <label>홈 로고</label>
+        <input id="inHomeLogo" type="file" accept="image/*" class="file" />
+      </div>
+      <div class="group">
+        <label>어웨이 로고</label>
+        <input id="inAwayLogo" type="file" accept="image/*" class="file" />
+      </div>
+      <div class="spacer"></div>
+      <div class="group">
+        <label>패널 표시/숨김</label>
+        <button id="togglePanel">패널 숨기기 (H)</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>홈 색상</label>
+        <input id="inHomeBg" type="color" value="#1d4ed8" />
+      </div>
+      <div class="group">
+        <label>어웨이 색상</label>
+        <input id="inAwayBg" type="color" value="#ef4444" />
+      </div>
+      <div class="group">
+        <label>강조색</label>
+        <input id="inAccent" type="color" value="#22c55e" />
+      </div>
+      <div class="group">
+        <label>배경색</label>
+        <input id="inBg" type="color" value="#0f172a" />
+      </div>
+      <div class="group">
+        <label>템플릿</label>
+        <select id="templateSelect"></select>
+      </div>
+      <div class="group">
+        <label>템플릿 저장</label>
+        <div class="row">
+          <input id="templateName" type="text" placeholder="예: 프리미어리그" />
+          <button id="saveTemplate" class="primary">저장</button>
+          <button id="deleteTemplate" class="ghost">삭제</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>스코어</label>
+        <div class="row">
+          <button id="homeMinus">홈 -</button>
+          <button id="homePlus">홈 +</button>
+          <button id="awayMinus">어웨이 -</button>
+          <button id="awayPlus">어웨이 +</button>
+        </div>
+        <small>
+          <span class="kbd">1</span>/<span class="kbd">Shift+1</span>, <span class="kbd">2</span>/<span class="kbd">Shift+2</span>
+        </small>
+      </div>
+
+      <div class="group">
+        <label>전/후반</label>
+        <div class="row">
+          <button id="prevHalf">이전</button>
+          <select id="halfSelect">
+            <option value="1">1H</option>
+            <option value="2">2H</option>
+            <option value="ET1">ET1</option>
+            <option value="ET2">ET2</option>
+            <option value="PK">PK</option>
+          </select>
+          <button id="nextHalf">다음</button>
+        </div>
+        <small><span class="kbd">[</span>/<span class="kbd">]</span></small>
+      </div>
+
+      <div class="group">
+        <label>경기 타이머</label>
+        <div class="row">
+          <button id="startPause" class="primary">시작 (Space)</button>
+          <button id="resetTime">리셋 (R)</button>
+          <input id="secPerTick" type="number" step="0.1" value="1" title="가속 배율 (1=실시간)" />
+        </div>
+      </div>
+
+      <div class="group">
+        <label>추가시간</label>
+        <div class="row">
+          <input id="extraInput" type="number" min="0" value="0" />
+          <button id="toggleExtra">표시 토글 (T)</button>
+          <button id="extraPlus">+1</button>
+          <button id="extraMinus">-1</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row" style="opacity:.85; font-size:12px;">
+      ⌨️ 단축키: <span class="kbd">Space</span> 시작/일시정지 · <span class="kbd">R</span> 타이머 리셋 · <span class="kbd">1</span>/<span class="kbd">2</span> 득점 + · <span class="kbd">Shift+1</span>/<span class="kbd">Shift+2</span> 득점 - · <span class="kbd">T</span> 추가시간 토글 · <span class="kbd">[</span>/<span class="kbd">]</span> 전/후반 이동 · <span class="kbd">H</span> 패널 숨김
+    </div>
+  </div>
+
+  <script>
+    // ===== Utilities =====
+    const $ = (id) => document.getElementById(id);
+    const q = (sel) => document.querySelector(sel);
+
+    function toDataURL(file) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(r.result);
+        r.onerror = reject;
+        r.readAsDataURL(file);
+      });
+    }
+
+    function setCSSVar(name, value) {
+      document.documentElement.style.setProperty(name, value);
+    }
+
+    function luminance(hex) {
+      if (!hex) return 1;
+      const c = hex.replace('#','');
+      const bigint = parseInt(c.length === 3 ? c.split('').map(x=>x+x).join('') : c, 16);
+      const r = (bigint >> 16) & 255;
+      const g = (bigint >> 8) & 255;
+      const b = bigint & 255;
+      const [R,G,B] = [r,g,b].map(v => {
+        v/=255; return v<=0.03928? v/12.92 : Math.pow((v+0.055)/1.055, 2.4);
+      });
+      return 0.2126*R + 0.7152*G + 0.0722*B;
+    }
+    function bestTextColor(bg) {
+      try { return luminance(bg) > 0.35 ? '#0b1220' : '#ffffff'; } catch { return '#ffffff'; }
+    }
+
+    // ===== State =====
+    const state = {
+      homeName: 'HOME', awayName: 'AWAY',
+      homeScore: 0, awayScore: 0,
+      homeLogo: '', awayLogo: '',
+      colors: { bg: getCSS('--bg') || '#0f172a', accent: getCSS('--accent') || '#22c55e', homeBg: '#1d4ed8', awayBg: '#ef4444' },
+      half: '1', // '1','2','ET1','ET2','PK'
+      running: false,
+      seconds: 0,
+      secPerTick: 1, // 가속도 (시뮬레이션용)
+      extraShown: false,
+      extra: 0,
+    };
+
+    function getCSS(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+    // ===== Elements =====
+    const el = {
+      homeName: $('homeName'), awayName: $('awayName'),
+      homeScore: $('homeScore'), awayScore: $('awayScore'),
+      homeLogo: $('homeLogo'), awayLogo: $('awayLogo'),
+      clock: $('clock'), extra: $('extra'), half: $('half'),
+
+      inHomeName: $('inHomeName'), inAwayName: $('inAwayName'),
+      inHomeLogo: $('inHomeLogo'), inAwayLogo: $('inAwayLogo'),
+      inHomeBg: $('inHomeBg'), inAwayBg: $('inAwayBg'), inAccent: $('inAccent'), inBg: $('inBg'),
+
+      homePlus: $('homePlus'), homeMinus: $('homeMinus'),
+      awayPlus: $('awayPlus'), awayMinus: $('awayMinus'),
+
+      halfSelect: $('halfSelect'), prevHalf: $('prevHalf'), nextHalf: $('nextHalf'),
+
+      startPause: $('startPause'), resetTime: $('resetTime'), secPerTick: $('secPerTick'),
+
+      extraInput: $('extraInput'), toggleExtra: $('toggleExtra'), extraPlus: $('extraPlus'), extraMinus: $('extraMinus'),
+
+      templateSelect: $('templateSelect'), templateName: $('templateName'), saveTemplate: $('saveTemplate'), deleteTemplate: $('deleteTemplate'),
+
+      panel: $('panel'), togglePanel: $('togglePanel'),
+    };
+
+    // ===== Rendering =====
+    function render() {
+      el.homeName.textContent = state.homeName || 'HOME';
+      el.awayName.textContent = state.awayName || 'AWAY';
+      el.homeScore.textContent = state.homeScore;
+      el.awayScore.textContent = state.awayScore;
+
+      if (state.homeLogo) { el.homeLogo.src = state.homeLogo; el.homeLogo.classList.remove('hidden'); }
+      else { el.homeLogo.removeAttribute('src'); el.homeLogo.classList.add('hidden'); }
+
+      if (state.awayLogo) { el.awayLogo.src = state.awayLogo; el.awayLogo.classList.remove('hidden'); }
+      else { el.awayLogo.removeAttribute('src'); el.awayLogo.classList.add('hidden'); }
+
+      // Colors
+      setCSSVar('--bg', state.colors.bg);
+      setCSSVar('--accent', state.colors.accent);
+      setCSSVar('--home-bg', state.colors.homeBg);
+      setCSSVar('--away-bg', state.colors.awayBg);
+      setCSSVar('--home-text', bestTextColor(state.colors.homeBg));
+      setCSSVar('--away-text', bestTextColor(state.colors.awayBg));
+
+      // Half label
+      const map = { '1':'1H', '2':'2H', 'ET1':'ET1', 'ET2':'ET2', 'PK':'PK' };
+      el.half.textContent = map[state.half] || '1H';
+
+      // Extra
+      el.extra.textContent = `+${state.extra}`;
+      el.extra.classList.toggle('hidden', !state.extraShown || state.extra <= 0);
+
+      // Inputs reflect
+      el.inHomeName.value = state.homeName;
+      el.inAwayName.value = state.awayName;
+      el.inHomeBg.value = state.colors.homeBg;
+      el.inAwayBg.value = state.colors.awayBg;
+      el.inAccent.value = state.colors.accent;
+      el.inBg.value = state.colors.bg;
+      el.halfSelect.value = state.half;
+      el.extraInput.value = state.extra;
+      el.secPerTick.value = state.secPerTick;
+
+      el.startPause.textContent = state.running ? '일시정지 (Space)' : '시작 (Space)';
+    }
+
+    function fmtClock(sec) {
+      const m = Math.floor(sec/60); const s = Math.floor(sec%60);
+      return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+    }
+
+    function tick() {
+      if (!state.running) return;
+      state.seconds += 0.2 * state.secPerTick; // 200ms마다 호출됨
+      el.clock.textContent = fmtClock(state.seconds);
+    }
+
+    let timer = setInterval(tick, 200);
+
+    // ===== Event Bindings =====
+    el.inHomeName.addEventListener('input', e => { state.homeName = e.target.value; render(); persist(); });
+    el.inAwayName.addEventListener('input', e => { state.awayName = e.target.value; render(); persist(); });
+
+    el.inHomeLogo.addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (f) { state.homeLogo = await toDataURL(f); render(); persist(); }
+    });
+    el.inAwayLogo.addEventListener('change', async (e) => {
+      const f = e.target.files?.[0];
+      if (f) { state.awayLogo = await toDataURL(f); render(); persist(); }
+    });
+
+    el.inHomeBg.addEventListener('input', e => { state.colors.homeBg = e.target.value; render(); persist(); });
+    el.inAwayBg.addEventListener('input', e => { state.colors.awayBg = e.target.value; render(); persist(); });
+    el.inAccent.addEventListener('input', e => { state.colors.accent = e.target.value; render(); persist(); });
+    el.inBg.addEventListener('input', e => { state.colors.bg = e.target.value; render(); persist(); });
+
+    el.homePlus.addEventListener('click', ()=> { state.homeScore++; render(); persist(); });
+    el.homeMinus.addEventListener('click', ()=> { state.homeScore = Math.max(0, state.homeScore-1); render(); persist(); });
+    el.awayPlus.addEventListener('click', ()=> { state.awayScore++; render(); persist(); });
+    el.awayMinus.addEventListener('click', ()=> { state.awayScore = Math.max(0, state.awayScore-1); render(); persist(); });
+
+    el.halfSelect.addEventListener('change', (e)=> { state.half = e.target.value; render(); persist(); });
+    const halfOrder = ['1','2','ET1','ET2','PK'];
+    el.prevHalf.addEventListener('click', ()=> {
+      const i = Math.max(0, halfOrder.indexOf(state.half)-1); state.half = halfOrder[i]; render(); persist();
+    });
+    el.nextHalf.addEventListener('click', ()=> {
+      const i = Math.min(halfOrder.length-1, halfOrder.indexOf(state.half)+1); state.half = halfOrder[i]; render(); persist();
+    });
+
+    el.startPause.addEventListener('click', ()=> { state.running = !state.running; render(); persist(); });
+    el.resetTime.addEventListener('click', ()=> { state.seconds = 0; state.running = false; el.clock.textContent = '00:00'; render(); persist(); });
+    el.secPerTick.addEventListener('input', e => { state.secPerTick = Math.max(0.1, Number(e.target.value) || 1); render(); persist(); });
+
+    el.toggleExtra.addEventListener('click', ()=> { state.extraShown = !state.extraShown; render(); persist(); });
+    el.extraInput.addEventListener('input', e => { state.extra = Math.max(0, Number(e.target.value) || 0); render(); persist(); });
+    el.extraPlus.addEventListener('click', ()=> { state.extra++; render(); persist(); });
+    el.extraMinus.addEventListener('click', ()=> { state.extra = Math.max(0, state.extra-1); render(); persist(); });
+
+    el.togglePanel.addEventListener('click', ()=> { togglePanel(); });
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e)=>{
+      if (['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return; // typing 보호
+      if (e.code === 'Space') { e.preventDefault(); state.running = !state.running; render(); persist(); }
+      if (e.key === 'r' || e.key === 'R') { state.seconds = 0; state.running = false; el.clock.textContent = '00:00'; render(); persist(); }
+      if (e.key === '1' && !e.shiftKey) { state.homeScore++; render(); persist(); }
+      if (e.key === '2' && !e.shiftKey) { state.awayScore++; render(); persist(); }
+      if (e.key === '1' && e.shiftKey) { state.homeScore = Math.max(0, state.homeScore-1); render(); persist(); }
+      if (e.key === '2' && e.shiftKey) { state.awayScore = Math.max(0, state.awayScore-1); render(); persist(); }
+      if (e.key === 't' || e.key === 'T') { state.extraShown = !state.extraShown; render(); persist(); }
+      if (e.key === '[') { const i = Math.max(0, halfOrder.indexOf(state.half)-1); state.half = halfOrder[i]; render(); persist(); }
+      if (e.key === ']') { const i = Math.min(halfOrder.length-1, halfOrder.indexOf(state.half)+1); state.half = halfOrder[i]; render(); persist(); }
+      if (e.key === 'h' || e.key === 'H') { togglePanel(); }
+    });
+
+    // ===== Templates (localStorage) =====
+    const TKEY = 'obs-scoreboard-templates-v1';
+    const SKEY = 'obs-scoreboard-state-v1';
+
+    function loadTemplates() {
+      const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+      // fill select
+      el.templateSelect.innerHTML = '';
+      const opt0 = document.createElement('option'); opt0.value=''; opt0.textContent='템플릿 불러오기'; el.templateSelect.appendChild(opt0);
+      for (const t of list) {
+        const o = document.createElement('option');
+        o.value = t.name; o.textContent = t.name; el.templateSelect.appendChild(o);
+      }
+      return list;
+    }
+    function saveTemplate(name) {
+      if (!name) return alert('템플릿 이름을 입력해줘!');
+      const list = loadTemplates().filter(t=>t.name!==name);
+      list.push({
+        name,
+        colors: {...state.colors},
+        half: state.half,
+      });
+      localStorage.setItem(TKEY, JSON.stringify(list));
+      loadTemplates();
+    }
+    function deleteTemplate(name) {
+      if (!name) return;
+      const list = loadTemplates().filter(t=>t.name!==name);
+      localStorage.setItem(TKEY, JSON.stringify(list));
+      loadTemplates();
+    }
+
+    el.saveTemplate.addEventListener('click', ()=> saveTemplate(el.templateName.value.trim()));
+    el.deleteTemplate.addEventListener('click', ()=> deleteTemplate(el.templateSelect.value));
+    el.templateSelect.addEventListener('change', ()=> {
+      const name = el.templateSelect.value; if (!name) return;
+      const t = loadTemplates().find(x=>x.name===name);
+      if (t) {
+        state.colors = {...t.colors};
+        state.half = t.half || state.half;
+        render(); persist();
+      }
+    });
+
+    // ===== Persistence of whole UI state =====
+    function persist() {
+      const snapshot = {...state};
+      localStorage.setItem(SKEY, JSON.stringify(snapshot));
+    }
+    function restore() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(SKEY) || 'null');
+        if (saved) Object.assign(state, saved, { running:false });
+      } catch {}
+    }
+
+    // ===== OBS Mode =====
+    function togglePanel(force) {
+      const hidden = force !== undefined ? !force : !el.panel.classList.contains('hidden');
+      el.panel.classList.toggle('hidden', hidden);
+      el.togglePanel.textContent = hidden ? '패널 보이기 (H)' : '패널 숨기기 (H)';
+    }
+    function applyObsQuery() {
+      const params = new URLSearchParams(location.search);
+      const hide = params.get('ui') === '0' || params.get('obs') === '1';
+      if (hide) togglePanel(true);
+    }
+
+    // ===== Init =====
+    restore();
+    render();
+    loadTemplates();
+    el.clock.textContent = fmtClock(state.seconds);
+    applyObsQuery();
+  </script>
+</body>
+</html>

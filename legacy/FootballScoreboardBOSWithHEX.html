@@ -1,0 +1,1371 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OBS 축구 점수판 오버레이</title>
+  <style>
+    :root {
+      --font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans KR", Helvetica, Arial, sans-serif;
+
+      /* Global */
+      --bg: #ffffff;
+      --board-a: #000000;  /* board gradient start */
+      --board-b: #000000;  /* board gradient end */
+
+      /* Team cards */
+      --home-bg: #1d4ed8;
+      --home-text: #ffffff;
+      --away-bg: #ef4444;
+      --away-text: #ffffff;
+
+      /* Score panel */
+      --score-bg: #0b1220;
+      --digits-color: #e5e7eb;
+      --meta-color: #e5e7eb;
+      --extra-color: #22c55e;
+      --half-bg: #a70e80;
+      --half-text: #f6fd8e;
+
+      /* Borders/Shadows */
+      --card-outline: #ffffff15;
+      --panel-bg: #111827cc;
+
+      --board-radius: 18px;
+      --team-radius: 14px;
+      --score-radius: 14px;
+
+      --home-logo-scale: 1;
+      --away-logo-scale: 1;
+
+      --home-logo-over: 36px;
+      --away-logo-over: 36px;
+
+      --pk-base: #334155; /* ⬅︎ PK 기본 점 색(회색) */
+
+        --home-logo-x: 0px;
+        --home-logo-y: 0px;
+        --away-logo-x: 0px;
+        --away-logo-y: 0px;
+    }
+
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0; font-family: var(--font-family);
+      background: var(--bg);
+      color: #f8fafc;
+      display: grid; grid-template-rows: auto auto; gap: 16px;
+      padding-bottom: calc(var(--panel-height, 0px) + 12px);
+    }
+
+    .stage { display: grid; place-items: center; padding: 16px; }
+    .board {
+      display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); align-items: center; gap: 12px;
+      width: min(var(--board-width, 1080px), 95vw); border-radius: var(--board-radius, 18px);
+      background: linear-gradient(135deg, var(--board-a) 0%, var(--board-b) 100%);
+      padding: 10px 12px;
+      box-shadow: 0 8px 30px #00000055, inset 0 0 0 1px var(--card-outline);
+      position: relative;          /* ← 추가: PK를 보드 하단에 겹치기 위한 기준 */
+      overflow: visible;            
+    }
+    .wrap{ display:grid; place-items:center; width:100%; }
+
+    .team { 
+      display: flex; 
+      flex-direction: row; 
+      align-items: center; 
+      gap: 10px; 
+      border-radius: var(--board-radius, 14px); 
+      padding: 10px 12px; 
+      min-height: 70px;
+      min-width: 0; 
+    }
+
+    /* === 정렬: .board에 붙는 클래스 하나로만 제어 === */
+
+    /* 바깥쪽: home [로고][이름] | score | [이름][로고] away */
+    .board.align-outer #homeCard { flex-direction: row; }
+    .board.align-outer #awayCard { flex-direction: row-reverse; }
+    .board.align-outer #awayCard .name { flex-direction: row-reverse; text-align:right; }
+
+    /* 안쪽: home [이름][로고] | score | [로고][이름] away */
+    .board.align-inner #homeCard { flex-direction: row-reverse; }
+    .board.align-inner #awayCard { flex-direction: row; }
+    .board.align-inner #homeCard .name { margin-left:auto; text-align:right; }
+
+    /* 하이브리드: 바깥쪽과 순서는 동일 + 이름을 점수판쪽으로 밀착 */
+    .board.align-hybrid #homeCard { flex-direction: row; }
+    .board.align-hybrid #awayCard { flex-direction: row-reverse; }
+    .board.align-hybrid #homeCard .name { margin-left:auto; text-align:right; }
+    .board.align-hybrid #awayCard .name { margin-right:auto; text-align:left; }
+
+    .team.home { background: var(--home-bg); color: var(--home-text); }
+    .team.away { background: var(--away-bg); color: var(--away-text); }
+
+    /* 고정 로고 슬롯: 팀 카드 레이아웃을 이 크기로 고정 */
+    .logo-box{
+      width: 48px;
+      height: 48px;
+      flex: 0 0 48px;          /* 늘어나지 않도록 고정 */
+      /* border-radius: 10px; */
+      overflow: visible;
+      position: relative;        
+      display: grid; 
+      place-items: center;
+      object-fit: contain;     /* 가로/세로 비율 유지하여 맞춤 */
+      object-position: 50% 50%;/* 기본은 정확한 중앙 */
+    }
+
+    /* 로고가 커져도 텍스트를 밀지 않게 transform 사용 */
+    #homeLogo, #awayLogo{
+      transform: scale(1);
+      will-change: transform;
+      position: relative;  /* 보드 그림자 위에 보이도록 */
+      z-index: 2;
+    }
+
+    /* 기본: 홈은 왼쪽으로, 어웨이는 오른쪽으로 ‘밖’으로 커지게
+    #homeLogo{ transform-origin: left center; }
+    #awayLogo{ transform-origin: right center; } */
+
+    /* 공통 기본값 */
+    .logo-img{
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      transform: translate(-50%, -50%) scale(1);
+      transform-origin: center center; /* ← 모든 방향 동일 확장 */
+      z-index: 2;
+    }
+
+    /* OUTER & HYBRID: 로고는 바깥쪽에 있고, 이름은 안쪽
+    .align-outer #homeCard .logo-img,
+    .align-hybrid #homeCard .logo-img { right:0; left:auto; transform-origin:right center; }
+
+    .align-outer #awayCard .logo-img,
+    .align-hybrid #awayCard .logo-img { left:0; right:auto; transform-origin:left center; }
+
+    /* INNER: 로고가 안쪽(점수판 쪽), 이름이 바깥 */
+    /* .align-inner #homeCard .logo-img { left:0; right:auto; transform-origin:left center; }
+    .align-inner #awayCard .logo-img { left:0; right:auto; transform-origin:left center; } */
+
+    /* 배율만 변수로 제어(중앙 기준으로 커짐) */
+    /* 배율+오프셋 적용 (calc로 -50% 기준에서 오프셋 더하기) */
+    #homeCard .logo-img{
+      transform: translate(calc(-50% + var(--home-logo-x)), calc(-50% + var(--home-logo-y)))
+                scale(var(--home-logo-scale, 1));
+    }
+    #awayCard .logo-img{
+      transform: translate(calc(-50% + var(--away-logo-x)), calc(-50% + var(--away-logo-y)))
+                scale(var(--away-logo-scale, 1));
+    }
+
+    /* 팀 이름이 로고 확장에 밀리지 않도록 */
+    .team .name{
+      min-width: 0;
+      flex: 0 1 auto;         /* 기존 flex:1 → 내용만큼만 */
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis; /* 너무 좁아지면 말줄임 */
+    }
+
+    .name { font-weight: 800; font-size: 24px; letter-spacing: .2px; line-height: 1.1; }
+    .score { display: grid; place-items: center; gap: 6px; min-width: 180px; padding: 10px 14px; border-radius: var(--board-radius, 14px);
+            background: var(--score-bg); color: var(--meta-color); box-shadow: inset 0 0 0 1px var(--card-outline); }
+    .digits { font-size: 48px; font-weight: 900; letter-spacing: 2px; color: var(--digits-color); }
+    .meta { font-size: 14px; opacity: .95; display: flex; gap: 10px; align-items: center; }
+    .timer .minsec { font-size: 22px; font-weight: 800; color: var(--meta-color); }
+    .timer .extra { font-size: 18px; font-weight: 700; color: var(--extra-color); }
+    .half { padding: 2px 8px; border-radius: 999px; background: var(--half-bg); color: var(--half-text); font-weight: 800; }
+
+    /* PK strip */
+    /* 보드 내부 “겹치기” */
+    .pk-wrap{
+      position: absolute; 
+      left: 12px;                 /* 보드 padding과 맞춤: 좌우 12px */
+      right: 12px;
+      bottom: 8px;                /* 보드 아래 패딩 위쪽에 붙이기 */
+      width: auto;
+      margin: 0;
+      display: none;
+      pointer-events: none;       /* 오버레이 클릭 방지(선택) */
+    }
+    .pk-wrap.show { display: grid; gap: 6px; }
+    .pk-strip { 
+      display: grid; 
+      grid-template-columns: 1fr auto 1fr; 
+      align-items: end;           /* 점을 하단 정렬 → 더 붙는 느낌 */
+      gap: 10px; 
+      width: 100%;
+    }
+    .pk-team { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-start; }
+    .pk-team.away { justify-content: flex-end; }
+    /* 기존 .pk-dot 를 변수로 치환 */
+    .pk-dot{
+      width: 18px; height: 18px; border-radius: 999px;
+      background: var(--pk-base);              /* ⬅︎ 여기만 변경 */
+      display: grid; place-items: center;
+      font-size: 12px; font-weight: 900; color: #0b1220;
+    }
+    .pk-dot.goal { background: #22c55e; }
+    .pk-dot.miss { background: #ef4444; color: #111827; }
+    .pk-label { font-size: 12px; opacity: .8; }
+
+    /* .resize-handle{
+      position:absolute; right:-10px; bottom:-10px;
+      width:18px; height:18px; border-radius:6px;
+      background:#64748b; opacity:.9; cursor:nwse-resize;
+      box-shadow:0 2px 6px #0006;
+    }
+    .stage{ position:relative; } 핸들 기준점 */
+
+    /* Control panel */
+    .panel{
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      z-index: 50;
+
+      background: var(--panel-bg);
+      border-top: 1px solid var(--card-outline);
+      padding: 12px 14px;
+      display: grid; gap: 12px;
+
+      /* 내용 많을 때 패널 내부만 스크롤 */
+      max-height: 62vh;
+      overflow: auto;
+
+      /* 살짝 둥글림 + 가독성(선택) */
+      /* border-radius: 12px 12px 0 0; */
+      backdrop-filter: saturate(120%) blur(4px);
+    }
+    /* 패널 상단만 1fr | auto 두 칸 그리드 */
+    .panel-head{
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      align-items: start;
+    }
+
+    /* 오른쪽 버튼은 살짝만 작게 */
+    .panel-head #togglePanel{
+      height: 32px;
+      padding: 0 10px;
+      font-size: 12px;
+    }
+
+    .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .group { display: grid; gap: 6px; }
+    label { font-size: 12px; opacity: .85; }
+
+    input[type="text"], input[type="number"], select, button, .file {
+      background: #0b1220; color: #e5e7eb; border: 1px solid #ffffff20; border-radius: 10px; padding: 8px 10px; height: 36px;
+    }
+    input[type="color"] { height: 36px; width: 48px; border: none; background: transparent; padding: 0; }
+    button { cursor: pointer; font-weight: 700; }
+    button.primary { background: #16a34a; color: #052e16; border: none; }
+    button.ghost { background: rgb(117, 117, 117); border: 1px dashed #94a3b8; color: white; }
+    .spacer { flex: 1; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: #111827; padding: 2px 6px; border-radius: 6px; border: 1px solid #ffffff22; }
+    .hidden { display: none !important; }
+
+    @media (max-width: 720px) { .name { font-size: 18px; } .digits { font-size: 36px; } .score { min-width: 140px; } }
+  </style>
+</head>
+<body>
+  <div class="stage">
+    <div class="board" id="board">
+      <div class="team home" id="homeCard">
+        <div class="logo-box">
+          <img id="homeLogo" class="logo-img" alt="HOME" />
+        </div>
+        <div class="name" id="homeName">HOME</div>
+      </div>
+
+      <div class="score">
+        <div class="digits"><span id="homeScore">0</span> : <span id="awayScore">0</span></div>
+        <div class="meta">
+          <div class="timer">
+            <span class="t minsec" id="clock">00:00</span>
+            <span class="t extra hidden" id="extra">+0</span>
+          </div>
+          <span class="half" id="half">1H</span>
+        </div>
+      </div>
+
+      <div class="team away" id="awayCard">
+        <div class="logo-box">
+          <img id="awayLogo" class="logo-img" alt="AWAY" />
+        </div>
+        <div class="name" id="awayName">AWAY</div>
+      </div>
+      <!-- PK Strip -->
+      <div class="pk-wrap" id="pkWrap">
+        <div class="pk-strip">
+          <div class="pk-team home" id="pkHome"></div>
+          <div class="pk-center"><div class="pk-label"></div></div>
+          <div class="pk-team away" id="pkAway"></div>
+        </div>
+      </div> 
+    </div>
+
+    <!-- 리사이즈 핸들 (4번 기능) -->
+    <div class="resize-handle" id="resizeHandle" title="드래그해서 크기 조절"></div>
+  </div>
+
+
+
+  <!-- Control Panel -->
+  <div class="panel" id="panel">
+    <div class="panel-head">
+      <div class="row">
+        <div class="group">
+          <label>홈 팀명</label>
+          <input id="inHomeName" type="text" placeholder="Home" />
+        </div>
+        <div class="group">
+          <label>어웨이 팀명</label>
+          <input id="inAwayName" type="text" placeholder="Away" />
+        </div>
+        <div class="group">
+          <label>홈 로고</label>
+          <input id="inHomeLogo" type="file" accept="image/*" class="file" />
+        </div>
+        <div class="group">
+          <label>어웨이 로고</label>
+          <input id="inAwayLogo" type="file" accept="image/*" class="file" />
+        </div>
+        <div class="group">
+          <label>홈 로고 배율</label>
+          <input id="homeLogoScale" type="number" step="0.1" min="0.2" max="5" value="1" />
+        </div>
+        <div class="group">
+          <label>어웨이 로고 배율</label>
+          <input id="awayLogoScale" type="number" step="0.1" min="0.2" max="5" value="1" />
+        </div>
+        <div class="spacer"></div>
+        <div class="group">
+          <label>패널 표시/숨김</label>
+          <button id="togglePanel">패널 숨기기 (H)</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>홈 로고 좌우(px)</label>
+        <input id="homeLogoX" type="number" step="1" min="-1000" max="1000" value="0" />
+      </div>
+      <div class="group">
+        <label>홈 로고 상하(px)</label>
+        <input id="homeLogoY" type="number" step="1" min="-1000" max="1000" value="0" />
+      </div>
+      <div class="group">
+        <label style="visibility:hidden">홈 오프셋 초기화</label>
+        <button id="homeOffsetReset" class="ghost">초기화</button>
+      </div>
+      <div class="group">
+        <label>어웨이 로고 좌우(px)</label>
+        <input id="awayLogoX" type="number" step="1" min="-1000" max="1000" value="0" />
+      </div>
+      <div class="group">
+        <label>어웨이 로고 상하(px)</label>
+        <input id="awayLogoY" type="number" step="1" min="-1000" max="1000" value="0" />
+      </div>
+      <div class="group">
+        <label style="visibility:hidden">어웨이 오프셋 초기화</label>
+        <button id="awayOffsetReset" class="ghost">초기화</button>
+      </div>
+
+      <div class="group">
+        <label>로고 정렬</label>
+        <select id="logoAlign">
+          <option value="outer">바깥쪽 정렬 (로고-이름 | 점수 | 이름-로고)</option>
+          <option value="hybrid">하이브리드 정렬 (로고 바깥, 이름 안쪽으로 밀착)</option>
+          <option value="inner">안쪽 정렬 (이름-로고 | 점수 | 로고-이름)</option>
+        </select>
+      </div>
+      <div class="group">
+        <label>모서리</label>
+        <select id="radiusMode">
+          <option value="round">둥글게</option>
+          <option value="square">각지게</option>
+        </select>
+      </div>
+      <div class="group">
+        <label>보드 너비(px)</label>
+        <div class="row">
+          <input id="boardWidth" type="number" min="10" step="1" value="1080" />
+          <button id="boardWidthReset" class="ghost">초기화</button>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="group"><label>배경</label><input id="inBg" type="color" value="#0f172a"></div>
+      <div class="group"><label>보드 A</label><input id="inBoardA" type="color" value="#0b1220"></div>
+      <div class="group"><label>보드 B</label><input id="inBoardB" type="color" value="#141b2b"></div>
+      <div class="group"><label>스코어 패널 배경</label><input id="inScoreBg" type="color" value="#0b1220"></div>
+      <div class="group"><label>숫자 색</label><input id="inDigitsColor" type="color" value="#e5e7eb"></div>
+      <div class="group"><label>메타/타이머 색</label><input id="inMetaColor" type="color" value="#e5e7eb"></div>
+      <div class="group"><label>추가시간 색</label><input id="inExtraColor" type="color" value="#22c55e"></div>
+      <div class="group"><label>Half 배경</label><input id="inHalfBg" type="color" value="#16a34a"></div>
+      <div class="group"><label>Half 텍스트</label><input id="inHalfText" type="color" value="#052e16"></div>
+      <div class="group"><label>PK 기본 점</label><input id="pkBaseColor" type="color" value="#334155"></div>
+      <div class="group"><label>홈 색상</label><input id="inHomeBg" type="color" value="#1d4ed8"></div>
+      <div class="group"><label>홈 텍스트</label><input id="inHomeText" type="color" value="#ffffff"></div>
+      <div class="group"><label>어웨이 색상</label><input id="inAwayBg" type="color" value="#ef4444"></div>
+      <div class="group"><label>어웨이 텍스트</label><input id="inAwayText" type="color" value="#ffffff"></div>
+      <div class="group"><label>테두리(내부)</label><input id="inOutline" type="color" value="#2f3b52"></div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>폰트</label>
+        <select id="fontPreset">
+          <option value="system-ui, -apple-system, Segoe UI, Roboto, Noto Sans KR, Helvetica, Arial, sans-serif">시스템 기본</option>
+          <option value="'Roboto', sans-serif">Roboto</option>
+          <option value="'Noto Sans KR', sans-serif">Noto Sans KR</option>
+          <option value="'Montserrat', sans-serif">Montserrat</option>
+          <option value="'Bebas Neue', sans-serif">Bebas Neue (숫자용 굵은 제목)</option>
+        </select>
+      </div>
+      <!-- 설치 폰트 읽기/선택 -->
+      <div class="group">
+        <label>설치 폰트 (권한 요청)</label>
+        <div class="row">
+          <button id="askLocalFonts">설치 폰트 읽기</button>
+          <select id="systemFonts" style="min-width:200px"></select>
+        </div>
+      </div>
+
+      <!-- 폰트 파일 업로드 -->
+      <div class="group">
+        <label>폰트 파일 업로드 (.ttf/.otf/.woff/.woff2)</label>
+        <input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2" class="file" />
+      </div>
+      <div class="group" style="min-width:340px">
+        <label>커스텀 폰트(CSS URL 붙여넣기, 예: Google Fonts)</label>
+        <input id="fontCssUrl" type="text" placeholder="https://fonts.googleapis.com/css2?family=Montserrat:wght@700&display=swap" />
+      </div>
+      <div class="group">
+        <label>폰트 패밀리</label>
+        <input id="fontFamily" type="text" placeholder="'Montserrat', sans-serif" />
+      </div>
+      <div class="group">
+        <label style="visibility:hidden">폰트 적용</label>
+        <button id="applyFont" class="primary">폰트 적용</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>스코어</label>
+        <div class="row">
+          <button id="homeMinus">홈 -</button>
+          <button id="homePlus">홈 +</button>
+          <button id="awayMinus">어웨이 -</button>
+          <button id="awayPlus">어웨이 +</button>
+        </div>
+        <small><span class="kbd">1</span>/<span class="kbd">Shift+1</span>, <span class="kbd">2</span>/<span class="kbd">Shift+2</span></small>
+      </div>
+
+      <div class="group">
+        <label>전/후반</label>
+        <div class="row">
+          <button id="prevHalf">이전</button>
+          <select id="halfSelect">
+            <option value="1">1H</option>
+            <option value="2">2H</option>
+            <option value="ET1">ET1</option>
+            <option value="ET2">ET2</option>
+            <option value="PK">PSO</option>
+          </select>
+          <button id="nextHalf">다음</button>
+        </div>
+        <small><span class="kbd">[</span>/<span class="kbd">]</span></small>
+      </div>
+      <div class="group">
+        <label>경기 타이머</label>
+        <div class="row">
+          <button id="startPause" class="primary">시작 (Space)</button>
+          <button id="resetTime">리셋 (R)</button>
+        </div>
+        <small style="visibility:hidden;">&nbsp;</small>
+      </div>
+      <div class="group">
+        <label>시작 시각 (mm:ss)</label>
+        <div class="row">
+          <input id="startAt" type="text" inputmode="numeric"
+                placeholder="예: 45:00" style="width:110px" />
+          <button id="applyStartAt">적용</button>
+          <button id="quick45" class="ghost">45:00</button>
+          <button id="quick90" class="ghost">90:00</button>
+        </div>
+        <small>적용하면 타이머가 잠시 멈춘 뒤 해당 시각으로 설정됩니다.</small>
+      </div>
+
+      <div class="group">
+        <label>배속</label>
+        <div class="row">
+          <input id="secPerTick" type="number" step="0.1" value="1" title="가속 배율 (1=실시간)" />
+        </div>
+        <small style="visibility:hidden;">&nbsp;</small>
+      </div>
+
+      <div class="group">
+        <label>추가시간</label>
+        <div class="row">
+          <input id="extraInput" type="number" min="0" value="0" />
+          <button id="toggleExtra">표시 토글 (T)</button>
+          <button id="extraPlus">+1</button>
+          <button id="extraMinus">-1</button>
+        </div>
+        <small style="visibility:hidden;">&nbsp;</small>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="group">
+        <label>PK 관리</label>
+        <div class="row">
+          <button id="pkHomeGoal">홈 득점</button>
+          <button id="pkHomeMiss">홈 실축</button>
+          <button id="pkAwayGoal">어웨이 득점</button>
+          <button id="pkAwayMiss">어웨이 실축</button>
+          <button id="pkUndo" class="ghost">되돌리기</button>
+          <button id="pkReset">초기화</button>
+        </div>
+        <small>처음 5개 이후엔 자동으로 서든데스 확장</small>
+      </div>
+      <div class="spacer"></div>
+      <div class="group">
+        <label>템플릿</label>
+        <div class="row">
+          <select id="templateSelect" style="min-width:180px"></select>
+          <input id="templateName" type="text" placeholder="예: 프리미어리그" />
+          <button id="saveTemplate" class="primary">로컬 저장</button>
+          <button id="deleteTemplate" class="ghost">삭제</button>
+        </div>
+        <div class="row">
+          <button id="exportTemplates">템플릿 내보내기(JSON)</button>
+          <label for="importTemplates">템플릿 불러오기</label>
+          <input id="importTemplates" type="file" accept="application/json" class="file" />
+        </div>
+        <small>브라우저 저장소(LocalStorage) + JSON 내보내기/불러오기 제공</small>
+      </div>
+    </div>
+
+    <div class="row" style="opacity:.85; font-size:12px;">
+      ⌨️ 단축키: <span class="kbd">Space</span> 시작/일시정지 · <span class="kbd">R</span> 타이머 리셋 · <span class="kbd">1</span>/<span class="kbd">2</span> 득점 + · <span class="kbd">Shift+1</span>/<span class="kbd">Shift+2</span> 득점 - · <span class="kbd">T</span> 추가시간 토글 · <span class="kbd">[</span>/<span class="kbd">]</span> 전/후반 이동 · <span class="kbd">H</span> 패널 숨김
+    </div>
+  </div>
+
+  <script>
+    // ===== Utils =====
+    const $ = id => document.getElementById(id);
+    const setCSS = (k,v)=> document.documentElement.style.setProperty(k, v);
+
+    const el = {
+      //card
+      homeCard: $('homeCard'), awayCard: $('awayCard'),
+      // board
+      homeName: $('homeName'), awayName: $('awayName'),
+      homeScore: $('homeScore'), awayScore: $('awayScore'),
+      homeLogo: $('homeLogo'), awayLogo: $('awayLogo'),
+      clock: $('clock'), extra: $('extra'), half: $('half'),
+
+      //timer
+      startAt: $('startAt'), applyStartAt: $('applyStartAt'),
+      quick45: $('quick45'), quick90: $('quick90'),
+
+      // inputs
+      inHomeName: $('inHomeName'), inAwayName: $('inAwayName'),
+      inHomeLogo: $('inHomeLogo'), inAwayLogo: $('inAwayLogo'),
+
+      inBg: $('inBg'), inBoardA: $('inBoardA'), inBoardB: $('inBoardB'),
+      inScoreBg: $('inScoreBg'), inDigitsColor: $('inDigitsColor'), inMetaColor: $('inMetaColor'), inExtraColor: $('inExtraColor'),
+      inHalfBg: $('inHalfBg'), inHalfText: $('inHalfText'),
+      inHomeBg: $('inHomeBg'), inHomeText: $('inHomeText'), inAwayBg: $('inAwayBg'), inAwayText: $('inAwayText'), inOutline: $('inOutline'),
+
+      homePlus: $('homePlus'), homeMinus: $('homeMinus'),
+      awayPlus: $('awayPlus'), awayMinus: $('awayMinus'),
+
+      halfSelect: $('halfSelect'), prevHalf: $('prevHalf'), nextHalf: $('nextHalf'),
+
+      startPause: $('startPause'), resetTime: $('resetTime'), secPerTick: $('secPerTick'),
+
+      extraInput: $('extraInput'), toggleExtra: $('toggleExtra'), extraPlus: $('extraPlus'), extraMinus: $('extraMinus'),
+
+      panel: $('panel'), togglePanel: $('togglePanel'),
+
+      // PK
+      pkWrap: $('pkWrap'), pkHome: $('pkHome'), pkAway: $('pkAway'),
+      pkHomeGoal: $('pkHomeGoal'), pkHomeMiss: $('pkHomeMiss'), pkAwayGoal: $('pkAwayGoal'), pkAwayMiss: $('pkAwayMiss'), pkUndo: $('pkUndo'), pkReset: $('pkReset'),
+      pkBaseColor: $('pkBaseColor'),
+
+      // Templates
+      templateSelect: $('templateSelect'), templateName: $('templateName'), saveTemplate: $('saveTemplate'), deleteTemplate: $('deleteTemplate'),
+      exportTemplates: $('exportTemplates'), importTemplates: $('importTemplates'),
+
+      // Fonts
+      fontPreset: $('fontPreset'), fontCssUrl: $('fontCssUrl'), fontFamily: $('fontFamily'), applyFont: $('applyFont'),
+      askLocalFonts: $('askLocalFonts'), systemFonts: $('systemFonts'), fontFile: $('fontFile'),
+
+      //alignment
+      logoAlign: $('logoAlign'),
+      homeLogoScale: $('homeLogoScale'), awayLogoScale: $('awayLogoScale'),
+      homeLogoX: $('homeLogoX'), homeLogoY: $('homeLogoY'),
+      awayLogoX: $('awayLogoX'), awayLogoY: $('awayLogoY'),
+      homeOffsetReset: $('homeOffsetReset'),
+      awayOffsetReset: $('awayOffsetReset'),
+    };
+
+    const halfOrder = ['1','2','ET1','ET2','PK'];
+
+    const state = {
+      logoAlign: 'outer',
+      homeName: 'HOME', awayName: 'AWAY',
+      homeScore: 0, awayScore: 0,
+      homeLogo: '', awayLogo: '',
+      radiusMode: 'round', // 'round' | 'square'
+      boardWidth: 1080,
+      homeLogoScale: 1,
+      awayLogoScale: 1,
+      homeLogoX: 0, homeLogoY: 0,       
+      awayLogoX: 0, awayLogoY: 0,       
+      homeLogoOver: 144,
+      awayLogoOver: 144,
+      colors: {
+        bg: getCSS('--bg') || '#0f172a',
+        boardA: getCSS('--board-a') || '#0b1220',
+        boardB: getCSS('--board-b') || '#141b2b',
+        scoreBg: getCSS('--score-bg') || '#0b1220',
+        digits: getCSS('--digits-color') || '#e5e7eb',
+        meta: getCSS('--meta-color') || '#e5e7eb',
+        extra: getCSS('--extra-color') || '#22c55e',
+        halfBg: getCSS('--half-bg') || '#16a34a',
+        halfText: getCSS('--half-text') || '#052e16',
+        homeBg: getCSS('--home-bg') || '#1d4ed8',
+        homeText: getCSS('--home-text') || '#ffffff',
+        awayBg: getCSS('--away-bg') || '#ef4444',
+        awayText: getCSS('--away-text') || '#ffffff',
+        outline: getCSS('--card-outline') || '#2f3b52',
+        pkBase: getCSS('--pk-base') || '#334155',
+      },
+      fontFamily: getCSS('--font-family') || "system-ui, -apple-system, Segoe UI, Roboto, 'Noto Sans KR', Helvetica, Arial, sans-serif",
+      half: '1',
+      running: false,
+      seconds: 0,
+      secPerTick: 1,
+      extraShown: false,
+      extra: 0,
+      pk: { home: [], away: [] }
+    };
+
+    function getCSS(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+    function fmtClock(sec){ const m=Math.floor(sec/60), s=Math.floor(sec%60); return `${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`; }
+    function parseStartTime(v){
+      if (!v) return 0;
+      v = String(v).trim();
+      if (v.includes(':')) {
+        const [m, s = '0'] = v.split(':');
+        const mm = parseInt(m, 10), ss = parseInt(s, 10);
+        if (Number.isNaN(mm) || Number.isNaN(ss) || ss < 0 || ss > 59) return null;
+        return Math.max(0, mm) * 60 + ss;
+      }
+      // 콜론이 없으면 '분'으로 간주 (예: "45" -> 45:00)
+      const mm = parseInt(v, 10);
+      if (Number.isNaN(mm)) return null;
+      return Math.max(0, mm) * 60;
+    }
+
+    function downloadBlob(filename, blob) {
+      const a = document.createElement('a');
+      const url = URL.createObjectURL(blob);
+      a.href = url;
+      a.download = filename; // 파일 탐색기 열릴 때 기본 이름으로 사용됨
+      document.body.appendChild(a);
+      a.click(); // 브라우저 다운로드 애니메이션/버블이 뜸
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 0);
+    }
+
+    function slugify(s){
+      return (s || '')
+        .toString()
+        .trim()
+        .replace(/[^\w\s-]/g, '')
+        .replace(/\s+/g, '-')
+        .toLowerCase()
+        .slice(0, 80) || 'template';
+    }
+    
+    function buildCurrentTemplate(name){
+      return {
+        name,
+        colors: { ...state.colors },
+        fontFamily: state.fontFamily,
+        logoAlign: state.logoAlign,
+        radiusMode: state.radiusMode,
+        boardWidth: state.boardWidth,
+        homeLogoScale: state.homeLogoScale,
+        awayLogoScale: state.awayLogoScale
+      };
+    }
+
+    function render(){
+      el.homeName.textContent = state.homeName || 'HOME';
+      el.awayName.textContent = state.awayName || 'AWAY';
+      el.homeScore.textContent = state.homeScore; el.awayScore.textContent = state.awayScore;
+
+      if (state.homeLogo) { el.homeLogo.src = state.homeLogo; el.homeLogo.classList.remove('hidden'); } else { el.homeLogo.removeAttribute('src'); el.homeLogo.classList.add('hidden'); }
+      if (state.awayLogo) { el.awayLogo.src = state.awayLogo; el.awayLogo.classList.remove('hidden'); } else { el.awayLogo.removeAttribute('src'); el.awayLogo.classList.add('hidden'); }
+
+      // colors
+      setCSS('--bg', state.colors.bg);
+      setCSS('--board-a', state.colors.boardA);
+      setCSS('--board-b', state.colors.boardB);
+      setCSS('--score-bg', state.colors.scoreBg);
+      setCSS('--digits-color', state.colors.digits);
+      setCSS('--meta-color', state.colors.meta);
+      setCSS('--extra-color', state.colors.extra);
+      setCSS('--half-bg', state.colors.halfBg);
+      setCSS('--half-text', state.colors.halfText);
+      setCSS('--home-bg', state.colors.homeBg);
+      setCSS('--home-text', state.colors.homeText);
+      setCSS('--away-bg', state.colors.awayBg);
+      setCSS('--away-text', state.colors.awayText);
+      setCSS('--card-outline', state.colors.outline);
+      setCSS('--pk-base', state.colors.pkBase);
+      if (window.colorMap) {
+        window.colorMap.forEach(([id, key]) => {
+          const hex = $(id + 'Hex');
+          if (hex) hex.value = state.colors[key];
+        });
+      }
+
+      //logo shift
+      setCSS('--home-logo-x', (state.homeLogoX ?? 0) + 'px');   
+      setCSS('--home-logo-y', (state.homeLogoY ?? 0) + 'px');   
+      setCSS('--away-logo-x', (state.awayLogoX ?? 0) + 'px');  
+      setCSS('--away-logo-y', (state.awayLogoY ?? 0) + 'px');   
+
+      //font
+      setCSS('--font-family', state.fontFamily);
+      
+      //sort
+      // --- 정렬 클래스는 .board 한 곳에만 ---
+      const boardEl = $('board');
+      boardEl.classList.remove('align-outer','align-inner','align-hybrid');
+      boardEl.classList.add(`align-${state.logoAlign}`);
+
+      // 셀렉트 반영
+      if (el.logoAlign) el.logoAlign.value = state.logoAlign;
+
+      // const homeOut = (state.logoAlign === 'outer' || state.logoAlign === 'hybrid') ? 'left' : 'right';
+      // const awayOut = (state.logoAlign === 'outer' || state.logoAlign === 'hybrid') ? 'right' : 'left';
+      // el.homeLogo.style.transformOrigin = homeOut + ' center';
+      // el.awayLogo.style.transformOrigin = awayOut + ' center';
+      document.body.classList.toggle('align-outer',  state.logoAlign === 'outer');
+      document.body.classList.toggle('align-inner',  state.logoAlign === 'inner');
+      document.body.classList.toggle('align-hybrid', state.logoAlign === 'hybrid');
+      
+      // roundness
+      if (state.radiusMode === 'square') {
+        setCSS('--board-radius','0px');
+        setCSS('--team-radius','0px');
+        setCSS('--score-radius','0px');
+      } else {
+        setCSS('--board-radius','18px');
+        setCSS('--team-radius','14px');
+        setCSS('--score-radius','14px');
+      }
+      if ($('radiusMode')) $('radiusMode').value = state.radiusMode;
+      
+      // boardWidth
+      setCSS('--board-width', state.boardWidth + 'px');
+      if ($('boardWidth')) $('boardWidth').value = state.boardWidth;
+      
+      //logo size change
+      // const base = 48;
+      // el.homeLogo.style.width = el.homeLogo.style.height = (base * state.homeLogoScale) + 'px';
+      // el.awayLogo.style.width = el.awayLogo.style.height = (base * state.awayLogoScale) + 'px';
+      // setCSS('--home-logo-over', (state.homeLogoOver ?? 144) + 'px');
+      // setCSS('--away-logo-over', (state.awayLogoOver ?? 144) + 'px');      
+      setCSS('--home-logo-scale', state.homeLogoScale ?? 1);
+      setCSS('--away-logo-scale', state.awayLogoScale ?? 1);
+
+      const hls = $('homeLogoScale'), als = $('awayLogoScale');
+      if (hls) hls.value = state.homeLogoScale;
+      if (als) als.value = state.awayLogoScale;
+
+      const hlx = $('homeLogoX'), hly = $('homeLogoY');
+      const alx = $('awayLogoX'), aly = $('awayLogoY');
+      if (hlx) hlx.value = state.homeLogoX;
+      if (hly) hly.value = state.homeLogoY;
+      if (alx) alx.value = state.awayLogoX;
+      if (aly) aly.value = state.awayLogoY;
+
+      // $('homeLogoX')?.value = state.homeLogoX;  
+      // $('homeLogoY')?.value = state.homeLogoY;  
+      // $('awayLogoX')?.value = state.awayLogoX;  
+      // $('awayLogoY')?.value = state.awayLogoY;   
+
+      // labels
+      const map = { '1':'1H', '2':'2H', 'ET1':'ET1', 'ET2':'ET2', 'PK':'PSO' };
+      el.half.textContent = map[state.half] || '1H';
+
+      // extra
+      el.extra.textContent = `+${state.extra}`;
+      el.extra.classList.toggle('hidden', !state.extraShown || state.extra <= 0);
+
+      // inputs reflect
+      el.inHomeName.value = state.homeName; el.inAwayName.value = state.awayName;
+      el.inBg.value = state.colors.bg; el.inBoardA.value = state.colors.boardA; el.inBoardB.value = state.colors.boardB;
+      el.inScoreBg.value = state.colors.scoreBg; el.inDigitsColor.value = state.colors.digits; el.inMetaColor.value = state.colors.meta; el.inExtraColor.value = state.colors.extra;
+      el.inHalfBg.value = state.colors.halfBg; el.inHalfText.value = state.colors.halfText;
+      el.inHomeBg.value = state.colors.homeBg; el.inHomeText.value = state.colors.homeText; el.inAwayBg.value = state.colors.awayBg; el.inAwayText.value = state.colors.awayText; el.inOutline.value = state.colors.outline;
+      el.pkBaseColor.value = state.colors.pkBase;
+      el.halfSelect.value = state.half; el.extraInput.value = state.extra; el.secPerTick.value = state.secPerTick;
+
+      el.startPause.textContent = state.running ? '일시정지 (Space)' : '시작 (Space)';
+
+      renderPK();
+    }
+
+    function renderPK(){
+      const isPK = state.half === 'PK';
+      el.pkWrap.classList.toggle('show', isPK);
+      if (!isPK) return;
+      const makeDots = (arr) => {
+        const base = Math.max(5, arr.length); const nodes=[];
+        for (let i=0;i<base;i++) { const v=arr[i]; const d=document.createElement('div'); d.className='pk-dot'+(v==='G'?' goal':v==='M'?' miss':''); d.textContent = v==='M' ? '×' : ''; nodes.push(d);} return nodes;
+      };
+      el.pkHome.replaceChildren(...makeDots(state.pk.home));
+      el.pkAway.replaceChildren(...makeDots(state.pk.away));
+    }
+
+    function tick(){ if(!state.running) return; state.seconds += 0.2*state.secPerTick; el.clock.textContent = fmtClock(state.seconds); }
+    let timer=setInterval(tick, 200);
+
+    // ===== Persistence =====
+    const TKEY='obs-scoreboard-templates-v1';
+    const SKEY='obs-scoreboard-state-v2';
+
+    function persist(){
+      try{
+        const snap=JSON.parse(JSON.stringify({ ...state, homeLogo:'', awayLogo:'' }));
+        localStorage.setItem(SKEY, JSON.stringify(snap));
+      }catch(e){ console.warn('상태 저장 실패(무시):', e); }
+    }
+    function restore(){
+      try{ const saved=JSON.parse(localStorage.getItem(SKEY) || 'null'); if(saved) Object.assign(state, saved, {running:false}); if(!state.pk) state.pk={home:[],away:[]}; }catch{}
+    }
+
+    //==패널 높이 설정==
+    // 패널 높이 → CSS 변수로 동기화
+    function syncPanelPadding(){
+      const h = (!el.panel || el.panel.classList.contains('hidden')) ? 0 : (el.panel.offsetHeight || 0);
+      document.documentElement.style.setProperty('--panel-height', h + 'px');
+    }
+    if (window.ResizeObserver){
+      const ro = new ResizeObserver(syncPanelPadding);
+      if (el.panel) ro.observe(el.panel);
+    }
+    window.addEventListener('resize', syncPanelPadding);
+
+    function loadTemplates(selectedName) {
+      const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+
+      // 유지할 선택값: 인자로 주면 우선, 없으면 현재 select의 값
+      const prevValue = (selectedName !== undefined)
+        ? selectedName
+        : (el.templateSelect?.value || '');
+
+      // 옵션 다시 그림
+      el.templateSelect.innerHTML = '';
+      const o = document.createElement('option');
+      o.value = '';
+      o.textContent = '로드된 템플릿';
+      el.templateSelect.appendChild(o);
+
+      list.forEach(t => {
+        if (!t || !t.name) return;
+        const x = document.createElement('option');
+        x.value = t.name;
+        x.textContent = t.name;
+        el.templateSelect.appendChild(x);
+      });
+
+      // 선택 유지 (없어졌으면 플레이스홀더)
+      const stillExists = list.some(t => t && t.name === prevValue);
+      el.templateSelect.value = stillExists ? prevValue : '';
+
+      return list;
+    }
+
+    function saveTemplate(name){
+      if(!name) return alert('템플릿 이름을 입력해주세요.');
+      const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+      const exists = list.some(t => t && t.name === name);
+      if (exists && !confirm(`"${name}" 템플릿이 이미 있습니다. 덮어쓸까요?`)) return;
+
+      const next = list.filter(t => t && t.name !== name);
+      next.push({
+        name,
+        colors:{...state.colors},
+        fontFamily: state.fontFamily,
+        logoAlign: state.logoAlign,
+        radiusMode: state.radiusMode,
+        boardWidth: state.boardWidth,
+        homeLogoScale: state.homeLogoScale,
+        awayLogoScale: state.awayLogoScale
+      });
+
+      try { localStorage.setItem(TKEY, JSON.stringify(next)); }
+      catch(e){ return alert('저장 공간이 부족합니다. Local Storage에서 일부 템플릿을 삭제하거나 JSON으로 백업하십시오.'); }
+
+      loadTemplates();
+      el.templateSelect.value = name;
+      alert('저장되었습니다.');
+    }
+
+    // 교체: 이름으로 삭제 (입력값 우선, 없으면 선택값)
+    function deleteTemplate(nameMaybe) {
+      const typed = (el.templateName?.value || '').trim();
+      const selected = el.templateSelect?.value || '';
+      const name = (typed || nameMaybe || selected || '').trim();
+
+      if (!name) {
+        alert('삭제할 템플릿을 선택하거나, 템플릿 이름을 입력해 주세요.');
+        return;
+      }
+
+      const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+      const exists = list.some(t => t && t.name === name);
+      if (!exists) {
+        alert(`"${name}" 템플릿을 찾을 수 없습니다.`);
+        return;
+      }
+
+      const next = list.filter(t => t && t.name !== name);
+      localStorage.setItem(TKEY, JSON.stringify(next));
+
+      // 방금 삭제된 이름이 선택돼 있었으면 플레이스홀더로
+      loadTemplates(); // (선택 유지 로직이 알아서 처리; 사라진 경우 플레이스홀더로 복귀)
+      if (el.templateSelect.value === name) el.templateSelect.value = '';
+      if (el.templateName) el.templateName.value = '';
+      alert(`"${name}" 템플릿을 삭제했습니다.`);
+    }
+    async function exportTemplatesFile(){
+      const nameInput = (el.templateName?.value || '').trim();
+
+      let dataStr, filename;
+      if (nameInput) {
+        // 로컬 저장 안 하고도, JSON의 name을 #templateName 값으로 저장
+        const obj = buildCurrentTemplate(nameInput);
+        dataStr = JSON.stringify(obj, null, 2);
+        filename = `${slugify(nameInput)}.json`;
+      } else {
+        // 빈칸이면 전체 템플릿 묶음
+        const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+        dataStr = JSON.stringify(list, null, 2);
+        filename = 'scoreboard-templates.json';
+      }
+
+      const blob = new Blob([dataStr], { type: 'application/json' });
+      downloadBlob(filename, blob);
+      // ⚠️ 파일 탐색기 강제 표시는 브라우저의
+      // “다운로드 전에 각 파일의 저장 위치 묻기” 설정에 따릅니다.
+    }
+
+    function upsertTemplateToLocal(t, askOnDuplicate = true){
+      const list = JSON.parse(localStorage.getItem(TKEY) || '[]');
+      const name = (t?.name || 'Imported').toString();
+      const idx = list.findIndex(x => x && x.name === name);
+
+      if (idx !== -1 && askOnDuplicate){
+        const ok = confirm(`"${name}"라는 이름의 템플릿이 이미 있어요. 덮어쓸까요? 그렇지 않으면, 템플릿 적용만 됩니다.`);
+        if (!ok) return {saved:false, replaced:false, name};
+      }
+
+      const toSave = {
+        name,
+        colors: t.colors ? {...t.colors} : {...state.colors},
+        fontFamily: t.fontFamily || state.fontFamily,
+        logoAlign: t.logoAlign || state.logoAlign,
+        radiusMode: t.radiusMode || state.radiusMode,
+        boardWidth: t.boardWidth || state.boardWidth,
+        homeLogoScale: t.homeLogoScale || state.homeLogoScale,
+        awayLogoScale: t.awayLogoScale || state.awayLogoScale
+      };
+
+      if (idx !== -1) list[idx] = toSave; else list.push(toSave);
+      localStorage.setItem(TKEY, JSON.stringify(list));
+      return {saved:true, replaced:(idx!==-1), name};
+    }
+
+    // Export/Import templates as JSON (폴더 대신 파일로 관리)
+    el.deleteTemplate.addEventListener('click', () => {
+      const typed = (el.templateName?.value || '').trim();
+      const selected = el.templateSelect?.value || '';
+      deleteTemplate(typed || selected);
+    });
+    el.exportTemplates.addEventListener('click', exportTemplatesFile);
+    el.importTemplates.addEventListener('change', async (e)=>{
+      const f = e.target.files?.[0];
+      if (!f) return;
+
+      const fallbackName = f.name.replace(/\.json$/i,'');
+      try {
+        const text = await f.text();
+        const parsed = JSON.parse(text);
+
+        if (Array.isArray(parsed)) {
+          let added=0, replaced=0, skipped=0;
+          for (let i=0;i<parsed.length;i++){
+            const raw = parsed[i];
+            if (!raw || typeof raw !== 'object') { skipped++; continue; }
+            if (!raw.name) raw.name = `${fallbackName || 'Imported'}-${i+1}`;
+
+            const res = upsertTemplateToLocal(raw, true);
+            if (!res.saved) { skipped++; continue; }
+            if (res.replaced) replaced++; else added++;
+          }
+          loadTemplates();
+          alert(`불러오기 완료: 추가 ${added}개, 덮어쓰기 ${replaced}개, 건너뛰기 ${skipped}개`);
+        } else if (parsed && typeof parsed === 'object') {
+          const t = {...parsed};
+          if (!t.name) t.name = fallbackName || 'Imported';
+
+          // 즉시 적용
+          if (t.colors) state.colors = { ...state.colors, ...t.colors };
+          if (t.fontFamily) state.fontFamily = t.fontFamily;
+          if (t.logoAlign) state.logoAlign = t.logoAlign;
+          if (t.radiusMode) state.radiusMode = t.radiusMode;
+          if (t.boardWidth) state.boardWidth = t.boardWidth;
+          if (t.homeLogoScale) state.homeLogoScale = t.homeLogoScale;
+          if (t.awayLogoScale) state.awayLogoScale = t.awayLogoScale;
+          render(); persist();
+
+          // 목록에 저장(중복 확인)
+          const {saved, name} = upsertTemplateToLocal(t, true);
+          loadTemplates();
+          if (saved) el.templateSelect.value = name;
+
+          alert('템플릿이 적용되었습니다.' + (saved ? ' (로드된 템플릿 목록에서 확인하세요.)' : ' (중복 이름으로 인해 목록에는 저장되지 않았습니다.)'));
+        } else {
+          alert('알 수 없는 템플릿 형식입니다.');
+        }
+      } catch {
+        alert('JSON 형식이 아닙니다.');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    // ===== Event Bindings =====
+    el.inHomeName.addEventListener('input', e=>{ state.homeName=e.target.value; render(); persist(); });
+    el.inAwayName.addEventListener('input', e=>{ state.awayName=e.target.value; render(); persist(); });
+
+    el.inHomeLogo.addEventListener('change', async e=>{ const f=e.target.files?.[0]; if(f){ const r=new FileReader(); r.onload=()=>{ state.homeLogo=r.result; render(); }; r.readAsDataURL(f);} });
+    el.inAwayLogo.addEventListener('change', async e=>{ const f=e.target.files?.[0]; if(f){ const r=new FileReader(); r.onload=()=>{ state.awayLogo=r.result; render(); }; r.readAsDataURL(f);} });
+
+    if (el.logoAlign) {
+      el.logoAlign.addEventListener('change', e=>{
+        state.logoAlign = e.target.value;
+        render(); persist();
+      });
+    }
+
+    const radiusSel = document.getElementById('radiusMode');
+    if (radiusSel){
+      radiusSel.addEventListener('change', e=>{
+        state.radiusMode = e.target.value;
+        render(); persist();
+      });
+    }
+
+    const bw = $('boardWidth'), bwReset = $('boardWidthReset');
+    if (bw) bw.addEventListener('input', e=>{
+      const v = Math.max(10, Number(e.target.value)||1080);
+      state.boardWidth = v; render(); persist();
+    });
+    if (bwReset) bwReset.addEventListener('click', ()=>{
+      state.boardWidth = 1080; render(); persist();
+    });
+
+    // logo size change
+    // if ($('homeLogoScale')) $('homeLogoScale').addEventListener('input', e=>{
+    //   const v = Math.min(3, Math.max(0.2, Number(e.target.value)||1));
+    //   state.homeLogoScale = v; render(); persist();
+    // });
+    // if ($('awayLogoScale')) $('awayLogoScale').addEventListener('input', e=>{
+    //   const v = Math.min(3, Math.max(0.2, Number(e.target.value)||1));
+    //   state.awayLogoScale = v; render(); persist();
+    // });
+    $('homeLogoScale')?.addEventListener('input', e=>{
+      const v = Math.min(5, Math.max(0.2, Number(e.target.value) || 1));
+      state.homeLogoScale = v;
+      render(); persist();
+    });
+    $('awayLogoScale')?.addEventListener('input', e=>{
+      const v = Math.min(5, Math.max(0.2, Number(e.target.value) || 1));
+      state.awayLogoScale = v;
+      render(); persist();
+    });
+
+    /* logo position change */
+    $('homeLogoX')?.addEventListener('input', e=>{
+      state.homeLogoX = Number(e.target.value) || 0; render(); persist();
+    });
+    $('homeLogoY')?.addEventListener('input', e=>{
+      state.homeLogoY = Number(e.target.value) || 0; render(); persist();
+    });
+    $('awayLogoX')?.addEventListener('input', e=>{
+      state.awayLogoX = Number(e.target.value) || 0; render(); persist();
+    });
+    $('awayLogoY')?.addEventListener('input', e=>{
+      state.awayLogoY = Number(e.target.value) || 0; render(); persist();
+    });
+
+    el.homeOffsetReset?.addEventListener('click', () => {
+      state.homeLogoX = 0;
+      state.homeLogoY = 0;
+      render(); persist();
+    });
+
+    el.awayOffsetReset?.addEventListener('click', () => {
+      state.awayLogoX = 0;
+      state.awayLogoY = 0;
+      render(); persist();
+    });
+
+    // 시작 시각 적용
+    el.applyStartAt?.addEventListener('click', () => {
+      const sec = parseStartTime(el.startAt?.value);
+      if (sec == null) { alert('형식은 mm:ss 입니다. 예: 45:00'); return; }
+      state.running = false;          // 안전하게 일시정지
+      state.seconds = sec;            // 시각 설정
+      el.clock.textContent = fmtClock(state.seconds);
+      render(); persist();
+    });
+
+    // 빠른 설정 버튼
+    el.quick45?.addEventListener('click', () => {
+      el.startAt.value = '45:00';
+      el.applyStartAt.click();
+    });
+    el.quick90?.addEventListener('click', () => {
+      el.startAt.value = '90:00';
+      el.applyStartAt.click();
+    });
+
+    // color inputs -> CSS vars
+    // function bindColor(inp, key, varName){ inp.addEventListener('input', e=>{ state.colors[key]=e.target.value; setCSS(varName, e.target.value); persist(); }); }
+    // bindColor(el.inBg,'bg','--bg');
+    // bindColor(el.inBoardA,'boardA','--board-a'); bindColor(el.inBoardB,'boardB','--board-b');
+    // bindColor(el.inScoreBg,'scoreBg','--score-bg'); bindColor(el.inDigitsColor,'digits','--digits-color'); bindColor(el.inMetaColor,'meta','--meta-color');
+    // bindColor(el.inExtraColor,'extra','--extra-color'); bindColor(el.inHalfBg,'halfBg','--half-bg'); bindColor(el.inHalfText,'halfText','--half-text');
+    // bindColor(el.inHomeBg,'homeBg','--home-bg'); bindColor(el.inHomeText,'homeText','--home-text');
+    // bindColor(el.inAwayBg,'awayBg','--away-bg'); bindColor(el.inAwayText,'awayText','--away-text'); bindColor(el.inOutline,'outline','--card-outline');
+    // bindColor(el.pkBaseColor, 'pkBase', '--pk-base');  
+    // === Color inputs + HEX 텍스트 입력 동기화 ===
+    window.colorMap = [
+      ['inBg','bg','--bg'],
+      ['inBoardA','boardA','--board-a'],
+      ['inBoardB','boardB','--board-b'],
+      ['inScoreBg','scoreBg','--score-bg'],
+      ['inDigitsColor','digits','--digits-color'],
+      ['inMetaColor','meta','--meta-color'],
+      ['inExtraColor','extra','--extra-color'],
+      ['inHalfBg','halfBg','--half-bg'],
+      ['inHalfText','halfText','--half-text'],
+      ['inHomeBg','homeBg','--home-bg'],
+      ['inHomeText','homeText','--home-text'],
+      ['inAwayBg','awayBg','--away-bg'],
+      ['inAwayText','awayText','--away-text'],
+      ['inOutline','outline','--card-outline'],
+      ['pkBaseColor','pkBase','--pk-base'],
+    ];
+
+    function normalizeHex(v){
+      if (!v) return null;
+      v = String(v).trim();
+      if (/^#?[0-9a-fA-F]{3}$/.test(v)) {
+        const h = v.replace('#','');
+        return '#' + h[0]+h[0] + h[1]+h[1] + h[2]+h[2];
+      }
+      if (/^#?[0-9a-fA-F]{6}$/.test(v)) {
+        return '#' + v.replace('#','').toLowerCase();
+      }
+      return null;
+    }
+
+    function bindColorWithHex(colorId, key, cssVar){
+      const colorInput = $(colorId);
+      if (!colorInput) return;
+
+      // HEX 텍스트 입력 생성 (피커 오른쪽)
+      const hexInput = document.createElement('input');
+      hexInput.type = 'text';
+      hexInput.id = colorId + 'Hex';
+      hexInput.placeholder = '#RRGGBB';
+      hexInput.style.width = '92px';
+      hexInput.style.marginLeft = '6px';
+      hexInput.value = state.colors[key] || colorInput.value || '#000000';
+      colorInput.insertAdjacentElement('afterend', hexInput);
+
+      // 피커 → 상태/HEX 반영
+      colorInput.addEventListener('input', e=>{
+        const val = e.target.value;
+        state.colors[key] = val;
+        setCSS(cssVar, val);
+        hexInput.value = val;
+        persist();
+      });
+
+      // HEX → 상태/피커 반영
+      hexInput.addEventListener('change', e=>{
+        const nv = normalizeHex(e.target.value);
+        if (!nv) {
+          hexInput.value = state.colors[key];
+          alert('HEX 형식은 #RRGGBB 또는 #RGB 입니다.');
+          return;
+        }
+        state.colors[key] = nv;
+        setCSS(cssVar, nv);
+        colorInput.value = nv;
+        persist();
+      });
+    }
+
+    // 바인딩 실행
+    window.colorMap.forEach(([id, key, varName]) => bindColorWithHex(id, key, varName));
+
+    el.homePlus.addEventListener('click', ()=>{ state.homeScore++; render(); persist(); });
+    el.homeMinus.addEventListener('click', ()=>{ state.homeScore=Math.max(0,state.homeScore-1); render(); persist(); });
+    el.awayPlus.addEventListener('click', ()=>{ state.awayScore++; render(); persist(); });
+    el.awayMinus.addEventListener('click', ()=>{ state.awayScore=Math.max(0,state.awayScore-1); render(); persist(); });
+
+    el.halfSelect.addEventListener('change', e=>{ state.half=e.target.value; render(); persist(); });
+    el.prevHalf.addEventListener('click', ()=>{ const i=Math.max(0, halfOrder.indexOf(state.half)-1); state.half=halfOrder[i]; render(); persist(); });
+    el.nextHalf.addEventListener('click', ()=>{ const i=Math.min(halfOrder.length-1, halfOrder.indexOf(state.half)+1); state.half=halfOrder[i]; render(); persist(); });
+
+    el.startPause.addEventListener('click', ()=>{ state.running=!state.running; render(); persist(); });
+    el.resetTime.addEventListener('click', ()=>{ state.seconds=0; state.running=false; el.clock.textContent='00:00'; render(); persist(); });
+    el.secPerTick.addEventListener('input', e=>{ state.secPerTick=Math.max(0.1, Number(e.target.value)||1); render(); persist(); });
+
+    el.toggleExtra.addEventListener('click', ()=>{ state.extraShown=!state.extraShown; render(); persist(); });
+    el.extraInput.addEventListener('input', e=>{ state.extra=Math.max(0, Number(e.target.value)||0); render(); persist(); });
+    el.extraPlus.addEventListener('click', ()=>{ state.extra++; render(); persist(); });
+    el.extraMinus.addEventListener('click', ()=>{ state.extra=Math.max(0,state.extra-1); render(); persist(); });
+
+    el.togglePanel.addEventListener('click', ()=>{ togglePanel(); });
+
+    // PK buttons
+    function pkPush(team,res){ if(team==='home') state.pk.home.push(res); else state.pk.away.push(res); render(); persist(); }
+    function pkUndo(){ const h=state.pk.home.length, a=state.pk.away.length; if(h===0&&a===0) return; if(h>=a) state.pk.home.pop(); else state.pk.away.pop(); render(); persist(); }
+    function pkReset(){ state.pk.home=[]; state.pk.away=[]; render(); persist(); }
+    el.pkHomeGoal.addEventListener('click', ()=>pkPush('home','G'));
+    el.pkHomeMiss.addEventListener('click', ()=>pkPush('home','M'));
+    el.pkAwayGoal.addEventListener('click', ()=>pkPush('away','G'));
+    el.pkAwayMiss.addEventListener('click', ()=>pkPush('away','M'));
+    el.pkUndo.addEventListener('click', pkUndo); el.pkReset.addEventListener('click', pkReset);
+
+    // Templates events
+    el.saveTemplate.addEventListener('click', ()=> saveTemplate(el.templateName.value.trim()));
+    el.templateSelect.addEventListener('change', ()=>{ const name=el.templateSelect.value; if(!name) return; const t=loadTemplates().find(x=>x.name===name); if(t){ state.colors={...t.colors}; if(t.fontFamily) state.fontFamily=t.fontFamily; render(); persist(); }});
+
+    // Event Binding for Fonts
+    if (el.askLocalFonts) el.askLocalFonts.addEventListener('click', requestLocalFonts);
+    if (el.systemFonts) el.systemFonts.addEventListener('change', e=>{
+      state.fontFamily = e.target.value;
+      render(); persist();
+    });
+
+    let uploadedFontStyle = null;
+    if (el.fontFile) el.fontFile.addEventListener('change', e=>{
+      const f = e.target.files?.[0]; if(!f) return;
+      const url = URL.createObjectURL(f);
+      const fam = (f.name.replace(/\.[^.]+$/,'') || 'Uploaded').replace(/[^A-Za-z0-9 _-]/g,'');
+      const css = `@font-face{font-family:"${fam}";src:url('${url}');font-weight:100 900;font-style:normal;font-display:swap}`;
+      if (uploadedFontStyle) uploadedFontStyle.remove();
+      uploadedFontStyle = document.createElement('style');
+      uploadedFontStyle.textContent = css;
+      document.head.appendChild(uploadedFontStyle);
+      state.fontFamily = `'${fam}', ${state.fontFamily}`;
+      render(); persist();
+    });
+
+    // Fonts
+    let dynamicFontLink=null;
+    function applyFontFromInputs(){ const url=el.fontCssUrl.value.trim(); const fam=el.fontFamily.value.trim(); if(url){ if(dynamicFontLink) dynamicFontLink.remove(); dynamicFontLink=document.createElement('link'); dynamicFontLink.rel='stylesheet'; dynamicFontLink.href=url; document.head.appendChild(dynamicFontLink);} if(fam) state.fontFamily=fam; render(); persist(); }
+    el.fontPreset.addEventListener('change', ()=>{ const fam=el.fontPreset.value; state.fontFamily=fam; // 구글 폰트가 필요하면 자동 로드
+      const needsLink = /Bebas Neue|Montserrat|Roboto|Noto Sans KR/.test(fam);
+      if(needsLink){ const map={
+        "'Roboto', sans-serif":"https://fonts.googleapis.com/css2?family=Roboto:wght@400;700;900&display=swap",
+        "'Noto Sans KR', sans-serif":"https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;700;900&display=swap",
+        "'Montserrat', sans-serif":"https://fonts.googleapis.com/css2?family=Montserrat:wght@600;700;900&display=swap",
+        "'Bebas Neue', sans-serif":"https://fonts.googleapis.com/css2?family=Bebas+Neue&display=swap",
+      }; if(dynamicFontLink) dynamicFontLink.remove(); dynamicFontLink=document.createElement('link'); dynamicFontLink.rel='stylesheet'; dynamicFontLink.href=map[fam]; document.head.appendChild(dynamicFontLink); }
+      render(); persist();
+    });
+    // 설치 폰트 권한 요청 + 목록 채우기
+    async function requestLocalFonts(){
+      if (!('queryLocalFonts' in window)) {
+        alert('설치 폰트 읽기를 지원하지 않는 환경입니다. (브라우저 제한)');
+        return;
+      }
+      try {
+        const fonts = await window.queryLocalFonts(); // 여기서 권한 요청됨
+        const fams = [...new Set(fonts.map(f=>f.family))].sort();
+        el.systemFonts.innerHTML = '';
+        fams.forEach(name=>{
+          const o=document.createElement('option');
+          o.value=name; o.textContent=name;
+          el.systemFonts.appendChild(o);
+        });
+      } catch (e) {
+        alert('설치 폰트 권한이 거부되었거나 지원되지 않습니다.');
+        console.warn(e);
+      }
+    }
+    
+    el.applyFont.addEventListener('click', applyFontFromInputs);
+
+    // Keyboard
+    window.addEventListener('keydown', (e)=>{
+      if(['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName)) return;
+      if(e.code==='Space'){ e.preventDefault(); state.running=!state.running; render(); persist(); }
+      if(e.key==='r'||e.key==='R'){ state.seconds=0; state.running=false; el.clock.textContent='00:00'; render(); persist(); }
+      if(e.key==='1'&&!e.shiftKey){ state.homeScore++; render(); persist(); }
+      if(e.key==='2'&&!e.shiftKey){ state.awayScore++; render(); persist(); }
+      if(e.key==='1'&&e.shiftKey){ state.homeScore=Math.max(0,state.homeScore-1); render(); persist(); }
+      if(e.key==='2'&&e.shiftKey){ state.awayScore=Math.max(0,state.awayScore-1); render(); persist(); }
+      if(e.key==='t'||e.key==='T'){ state.extraShown=!state.extraShown; render(); persist(); }
+      if(e.key==='['){ const i=Math.max(0, halfOrder.indexOf(state.half)-1); state.half=halfOrder[i]; render(); persist(); }
+      if(e.key===']'){ const i=Math.min(halfOrder.length-1, halfOrder.indexOf(state.half)+1); state.half=halfOrder[i]; render(); persist(); }
+      if(e.key==='h'||e.key==='H'){ togglePanel(); }
+      if(state.half==='PK'){
+        if(e.key==='q') pkPush('home','G'); if(e.key==='a') pkPush('home','M'); if(e.key==='w') pkPush('away','G'); if(e.key==='s') pkPush('away','M'); if(e.key==='z') pkUndo();
+      }
+    });
+
+    // Panel toggle + OBS query
+    function togglePanel(force){ const hidden = force!==undefined ? !force : !el.panel.classList.contains('hidden'); el.panel.classList.toggle('hidden', hidden); el.togglePanel.textContent = hidden? '패널 보이기 (H)' : '패널 숨기기 (H)'; requestAnimationFrame(syncPanelPadding); }
+    function applyObsQuery(){ const params=new URLSearchParams(location.search); const hide=params.get('ui')==='0'||params.get('obs')==='1'; if(hide) togglePanel(true); }
+
+    // Init
+    restore();
+    loadTemplates();
+    el.clock.textContent = fmtClock(state.seconds);
+    render();
+    applyObsQuery();
+    syncPanelPadding();
+  </script>
+</body>
+</html>
